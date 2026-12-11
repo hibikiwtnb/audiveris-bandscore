@@ -43,11 +43,19 @@ import org.slf4j.LoggerFactory;
 
 import ij.process.ByteProcessor;
 
+import org.bytedeco.opencv.global.opencv_core;
+import org.bytedeco.opencv.global.opencv_imgproc;
+import org.bytedeco.opencv.opencv_core.Mat;
+import org.bytedeco.opencv.opencv_core.Point;
+import org.bytedeco.opencv.opencv_core.Scalar;
+
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -136,6 +144,31 @@ public class CrossTemplate
     /** Loaded templates, per folder and shape (null when the folder has no such template). */
     private static final Map<String, CrossTemplate> loaded = new HashMap<>();
 
+    /**
+     * Whether to use OpenCV (C++ via Bytedeco) for template matching.
+     * Set {@code -Daudiveris.crosstemplate.opencv=false} to use the pure-Java #649 path.
+     */
+    public static final boolean USE_OPENCV = Boolean.parseBoolean(
+            System.getProperty("audiveris.crosstemplate.opencv", "true"));
+
+    private static final boolean OPENCV_AVAILABLE = checkOpenCv();
+
+    private static boolean checkOpenCv ()
+    {
+        if (!USE_OPENCV) {
+            return false;
+        }
+
+        try {
+            try (Mat m = new Mat(1, 1, opencv_core.CV_32FC1)) {
+                return !m.empty();
+            }
+        } catch (Throwable ex) {
+            logger.warn("OpenCV unavailable for CrossTemplate, falling back to Java", ex);
+            return false;
+        }
+    }
+
     //~ Instance fields ----------------------------------------------------------------------------
 
     /** The template images: cross, then cross on a line if any (or slash). */
@@ -198,12 +231,15 @@ public class CrossTemplate
         final Band band = new Band(image, staff, x0, x1, top, bot, !isHollow());
         final Band.Pad pad = band.padded(h);
         final List<Prepared> prepared = new ArrayList<>();
+        final boolean hollow = isHollow();
+        final int padH = pad.dark.length / pad.stride;
 
-        for (Scaled t : ts) {
-            prepared.add(new Prepared(t, pad));
+        try (Mat padMat = (OPENCV_AVAILABLE && !hollow) ? pad.toMat(padH) : null) {
+            for (Scaled t : ts) {
+                prepared.add(new Prepared(t, pad, padMat, padH, hollow));
+            }
         }
 
-        final boolean hollow = isHollow();
         final int pMin = pitches.iterator().next();
         final int pMax = ((TreeSet<Integer>) pitches).last();
         final int xs = x0 + h;
@@ -345,13 +381,12 @@ public class CrossTemplate
                         final Prepared pr = prepared.get(i);
                         final double notch;
 
-                        if ((pr.t.bodyInk(pad, x, y, pr.body) < MIN_HOLLOW_INK)
-                                || ((notch = pr.t.notchInk(pad, x, y, pr.notch))
-                                        > MAX_HOLE_INK)) {
+                        if ((pr.bodyInk(pad, x, y) < MIN_HOLLOW_INK)
+                                || ((notch = pr.notchInk(pad, x, y)) > MAX_HOLE_INK)) {
                             continue;
                         }
 
-                        final double c = pr.t.correlation(pad, x, y, pr.corr);
+                        final double c = pr.correlation(pad, x, y);
 
                         if (c > best[0]) {
                             best[0] = c;
@@ -362,7 +397,7 @@ public class CrossTemplate
 
                         // The whole head too (a natural sign next to a black head can give a core)
                         if (c >= minGrade) {
-                            final double fc = pr.t.fullCorrelation(pad, x, y, pr.corr, pr.full);
+                            final double fc = pr.fullCorrelation(pad, x, y);
 
                             if (fc >= MIN_HOLLOW_FULL) {
                                 found.add(new double[] { x, y, c, 0, i, fc });
@@ -379,13 +414,13 @@ public class CrossTemplate
                     for (int y = yc - il / 3; y <= yc + il / 3; y++) {
                         for (int i = 0; i < prepared.size(); i++) {
                             final Prepared pr = prepared.get(i);
-                            final double notch = pr.t.notchInk(pad, x, y, pr.notch);
+                            final double notch = pr.notchInk(pad, x, y);
 
                             if (notch > MAX_NOTCH_INK) {
                                 continue;
                             }
 
-                            final double c = pr.t.correlation(pad, x, y, pr.corr);
+                            final double c = pr.correlation(pad, x, y);
 
                             if (c > best[0]) {
                                 best[0] = c;
@@ -598,21 +633,204 @@ public class CrossTemplate
     // Prepared //
     //----------//
     /** A scaled template with its offsets converted to positions in a padded band. */
-    private static class Prepared
+    static class Prepared
     {
         final Scaled t;
 
         final int[] corr, full, notch, body;
 
+        final float[] corrMap, notchMap, bodyMap;
+
+        final int corrRows, corrCols;
+
         Prepared (Scaled t,
                   Band.Pad pad)
+        {
+            this(t, pad, null, 0, t.fdx != null);
+        }
+
+        Prepared (Scaled t,
+                  Band.Pad pad,
+                  Mat padMat,
+                  int padH,
+                  boolean hollow)
         {
             this.t = t;
             corr = pad.offsets(t.dx, t.dy);
             full = (t.fdx == null) ? null : pad.offsets(t.fdx, t.fdy);
             notch = pad.offsets(t.ndx, t.ndy);
             body = pad.offsets(t.idx, t.idy);
+
+            if ((padMat != null) && (padH >= t.n) && (pad.stride >= t.n)) {
+                corrRows = padH - t.n + 1;
+                corrCols = pad.stride - t.n + 1;
+                corrMap = computeCorrelationMap(t, padMat);
+                notchMap = (t.ndx.length > 0)
+                        ? computeFilterMap(padMat, t.n, t.half, t.ndx, t.ndy, 1) : null;
+                bodyMap = (hollow && (t.idx.length > 0))
+                        ? computeFilterMap(padMat, t.n, t.half, t.idx, t.idy, 4) : null;
+            } else {
+                corrRows = 0;
+                corrCols = 0;
+                corrMap = null;
+                notchMap = null;
+                bodyMap = null;
+            }
         }
+
+        double correlation (Band.Pad pad,
+                            int x,
+                            int y)
+        {
+            if (corrMap != null) {
+                final int rx = (x - pad.x0) + pad.pad - t.half;
+                final int ry = (y - pad.y0) + pad.pad - t.half;
+
+                if ((rx >= 0) && (ry >= 0) && (rx < corrCols) && (ry < corrRows)) {
+                    final float val = corrMap[(ry * corrCols) + rx];
+                    return Float.isFinite(val) ? val : 0;
+                }
+
+                return 0;
+            }
+
+            return t.correlation(pad, x, y, corr);
+        }
+
+        double fullCorrelation (Band.Pad pad,
+                                int x,
+                                int y)
+        {
+            return t.fullCorrelation(pad, x, y, corr, full);
+        }
+
+        double bodyInk (Band.Pad pad,
+                        int x,
+                        int y)
+        {
+            if (bodyMap != null) {
+                return bodyMap[pad.index(x, y)];
+            }
+
+            return t.bodyInk(pad, x, y, body);
+        }
+
+        double notchInk (Band.Pad pad,
+                         int x,
+                         int y)
+        {
+            if (notchMap != null) {
+                return notchMap[pad.index(x, y)];
+            }
+
+            return t.notchInk(pad, x, y, notch);
+        }
+
+        private static float[] computeCorrelationMap (Scaled t,
+                                                      Mat padMat)
+        {
+            final int n = t.n;
+            final int half = t.half;
+            final boolean fullSquare = (t.dx.length == (n * n));
+
+            try (Mat templ = new Mat(n, n, opencv_core.CV_32FC1, Scalar.all(0));
+                 Mat mask = fullSquare ? new Mat() : new Mat(n, n, opencv_core.CV_8UC1, Scalar.all(0));
+                 Mat res = new Mat()) {
+                final float[] tBuf = new float[n * n];
+
+                if (fullSquare) {
+                    for (int i = 0; i < t.dx.length; i++) {
+                        final int idx = ((t.dy[i] + half) * n) + (t.dx[i] + half);
+                        tBuf[idx] = (float) t.tc[i];
+                    }
+
+                    putFloats(templ, tBuf);
+                    opencv_imgproc.matchTemplate(
+                            padMat,
+                            templ,
+                            res,
+                            opencv_imgproc.TM_CCOEFF_NORMED);
+                } else {
+                    final byte[] mBuf = new byte[n * n];
+
+                    for (int i = 0; i < t.dx.length; i++) {
+                        final int idx = ((t.dy[i] + half) * n) + (t.dx[i] + half);
+                        tBuf[idx] = (float) t.tc[i];
+                        mBuf[idx] = 1;
+                    }
+
+                    putFloats(templ, tBuf);
+                    putBytes(mask, mBuf);
+                    opencv_imgproc.matchTemplate(
+                            padMat,
+                            templ,
+                            res,
+                            opencv_imgproc.TM_CCOEFF_NORMED,
+                            mask);
+                }
+
+                return toFloatArray(res);
+            }
+        }
+
+        private static float[] computeFilterMap (Mat padMat,
+                                                 int n,
+                                                 int half,
+                                                 int[] dx,
+                                                 int[] dy,
+                                                 int step)
+        {
+            final int count = (dx.length + step - 1) / step;
+            final float weight = 1f / count;
+            final float[] kBuf = new float[n * n];
+
+            for (int i = 0; i < dx.length; i += step) {
+                kBuf[((dy[i] + half) * n) + (dx[i] + half)] = weight;
+            }
+
+            try (Mat kernel = new Mat(n, n, opencv_core.CV_32FC1);
+                 Mat res = new Mat();
+                 Point anchor = new Point(-1, -1)) {
+                putFloats(kernel, kBuf);
+                opencv_imgproc.filter2D(
+                        padMat,
+                        res,
+                        opencv_core.CV_32F,
+                        kernel,
+                        anchor,
+                        0,
+                        opencv_core.BORDER_CONSTANT);
+                return toFloatArray(res);
+            }
+        }
+    }
+
+    private static void putFloats (Mat mat,
+                                   float[] data)
+    {
+        final FloatBuffer buf = mat.createBuffer();
+        buf.put(data);
+    }
+
+    private static void putBytes (Mat mat,
+                                  byte[] data)
+    {
+        final ByteBuffer buf = mat.createBuffer();
+        buf.put(data);
+    }
+
+    private static float[] toFloatArray (Mat mat)
+    {
+        if (!mat.isContinuous()) {
+            try (Mat cont = mat.clone()) {
+                return toFloatArray(cont);
+            }
+        }
+
+        final float[] arr = new float[mat.rows() * mat.cols()];
+        final FloatBuffer buf = mat.createBuffer();
+        buf.get(arr);
+        return arr;
     }
 
     //---------//
@@ -823,6 +1041,13 @@ public class CrossTemplate
 
                 return o;
             }
+
+            Mat toMat (int rows)
+            {
+                final Mat mat = new Mat(rows, stride, opencv_core.CV_32FC1);
+                putFloats(mat, dark);
+                return mat;
+            }
         }
     }
 
@@ -863,7 +1088,7 @@ public class CrossTemplate
     /**
      * The template at a given staff interline.
      */
-    private static class Scaled
+    static class Scaled
     {
         final int half;
 

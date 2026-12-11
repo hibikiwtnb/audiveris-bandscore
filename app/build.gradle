@@ -25,6 +25,8 @@ plugins {
 
 ext.tessVersion = '5.5.2'
 ext.leptVersion = '1.87.0'
+ext.opencvVersion = '4.13.0'
+ext.openblasVersion = '0.3.31'
 ext.jcppVersion = '1.5.13'
 
 def app = project(':app')
@@ -93,6 +95,7 @@ dependencies {
         "org.bushe:eventbus:1.4",
         "org.bytedeco:javacpp:$jcppVersion",
         "org.bytedeco:leptonica:$leptVersion-$jcppVersion",
+        "org.bytedeco:opencv:$opencvVersion-$jcppVersion",
         "org.bytedeco:tesseract:$tessVersion-$jcppVersion",
         "org.commonmark:commonmark:0.27.0",
         "org.jdesktop.bsaf:bsaf:1.9.2",
@@ -106,6 +109,8 @@ dependencies {
     runtimeOnly(
         "com.sun.xml.bind:jaxb-impl:2.3.1",
         "org.bytedeco:leptonica:$leptVersion-$jcppVersion:$targetOS",
+        "org.bytedeco:openblas:$openblasVersion-$jcppVersion:$targetOS",
+        "org.bytedeco:opencv:$opencvVersion-$jcppVersion:$targetOS",
         "org.bytedeco:tesseract:$tessVersion-$jcppVersion:$targetOS",
     )
 
@@ -120,6 +125,8 @@ if (targetOS == "linux-x86_64") {
     dependencies {
         runtimeOnly(
             "org.bytedeco:leptonica:$leptVersion-$jcppVersion:linux-arm64",
+            "org.bytedeco:openblas:$openblasVersion-$jcppVersion:linux-arm64",
+            "org.bytedeco:opencv:$opencvVersion-$jcppVersion:linux-arm64",
             "org.bytedeco:tesseract:$tessVersion-$jcppVersion:linux-arm64",
         )
     }
