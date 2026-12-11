@@ -56,6 +56,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import javax.imageio.ImageIO;
 
@@ -194,73 +196,37 @@ public class CrossTemplate
         final int bot = (int) Math.ceil(
                 staff.pitchToOrdinate(x0, ((TreeSet<Integer>) pitches).last()) + il) + h;
         final Band band = new Band(image, staff, x0, x1, top, bot, !isHollow());
+        final Band.Pad pad = band.padded(h);
+        final List<Prepared> prepared = new ArrayList<>();
+
+        for (Scaled t : ts) {
+            prepared.add(new Prepared(t, pad));
+        }
+
+        final boolean hollow = isHollow();
+        final int pMin = pitches.iterator().next();
+        final int pMax = ((TreeSet<Integer>) pitches).last();
+        final int xs = x0 + h;
+        final int xe = x1 - h;
+        final int segCount = (xe > xs)
+                ? Math.min(4 * Runtime.getRuntime().availableProcessors(), xe - xs) : 0;
+        final List<Segment> segments = (segCount <= 0) ? new ArrayList<>()
+                : IntStream.range(0, segCount).parallel().mapToObj(k -> {
+                    final int a = xs + (int) (((long) (xe - xs) * k) / segCount);
+                    final int b = xs + (int) (((long) (xe - xs) * (k + 1)) / segCount);
+                    return scanSegment(pad, prepared, staff, pitches, pMin, pMax, il, minGrade,
+                            hollow, a, b);
+                }).collect(Collectors.toList());
 
         // Correlation around every cross pitch row, with each template
         final List<double[]> found = new ArrayList<>(); // x, y, corr, pitch, template
         final double[] best = { 0, 0, 0, 0 }; // corr, notch ink, x, y: for the log line
 
-        if (isHollow()) {
-            // Hollow heads: every ordinate of the band, a place first checked on a few pixels
-            final int pMin = pitches.iterator().next();
-            final int pMax = ((TreeSet<Integer>) pitches).last();
+        for (Segment seg : segments) {
+            found.addAll(seg.found);
 
-            for (int x = x0 + h; x < x1 - h; x++) {
-                final int yTop = (int) Math.round(staff.pitchToOrdinate(x, pMin)) - il / 3;
-                final int yBot = (int) Math.round(staff.pitchToOrdinate(x, pMax)) + il / 3;
-
-                for (int y = yTop; y <= yBot; y++) {
-                    for (int i = 0; i < ts.size(); i++) {
-                        final Scaled t = ts.get(i);
-
-                        if ((t.bodyInk(band, x, y) < MIN_HOLLOW_INK)
-                                || (t.notchInk(band, x, y) > MAX_HOLE_INK)) {
-                            continue;
-                        }
-
-                        final double c = t.correlation(band, x, y);
-
-                        if (c > best[0]) {
-                            best[0] = c;
-                            best[1] = t.notchInk(band, x, y);
-                            best[2] = x;
-                            best[3] = y;
-                        }
-
-                        // The whole head too (a natural sign next to a black head can give a core)
-                        if (c >= minGrade) {
-                            final double fc = t.fullCorrelation(band, x, y);
-
-                            if (fc >= MIN_HOLLOW_FULL) {
-                                found.add(new double[] { x, y, c, 0, i, fc });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for (int x = x0 + h; !isHollow() && (x < x1 - h); x++) {
-            for (int p : pitches) {
-                final int yc = (int) Math.round(staff.pitchToOrdinate(x, p));
-
-                for (int y = yc - il / 3; y <= yc + il / 3; y++) {
-                    for (int i = 0; i < ts.size(); i++) {
-                        final Scaled t = ts.get(i);
-
-                        final double c = t.correlation(band, x, y);
-
-                        if (c > best[0]) {
-                            best[0] = c;
-                            best[1] = t.notchInk(band, x, y);
-                            best[2] = x;
-                            best[3] = y;
-                        }
-
-                        if (c >= minGrade && t.notchInk(band, x, y) <= MAX_NOTCH_INK) {
-                            found.add(new double[] { x, y, c, p, i });
-                        }
-                    }
-                }
+            if (seg.best[0] > best[0]) {
+                System.arraycopy(seg.best, 0, best, 0, best.length);
             }
         }
 
@@ -344,6 +310,100 @@ public class CrossTemplate
                 il);
 
         return heads;
+    }
+
+    //-------------//
+    // scanSegment //
+    //-------------//
+    /**
+     * Scan a segment of abscissas for best correlations, in the same order as a single-thread
+     * scan would, so that parallel segments can be concatenated in abscissa order.
+     */
+    private static Segment scanSegment (Band.Pad pad,
+                                        List<Prepared> prepared,
+                                        Staff staff,
+                                        Set<Integer> pitches,
+                                        int pMin,
+                                        int pMax,
+                                        int il,
+                                        double minGrade,
+                                        boolean hollow,
+                                        int from,
+                                        int to)
+    {
+        final List<double[]> found = new ArrayList<>();
+        final double[] best = { 0, 0, 0, 0 };
+
+        if (hollow) {
+            // Hollow heads: every ordinate of the band, a place first checked on a few pixels
+            for (int x = from; x < to; x++) {
+                final int yTop = (int) Math.round(staff.pitchToOrdinate(x, pMin)) - il / 3;
+                final int yBot = (int) Math.round(staff.pitchToOrdinate(x, pMax)) + il / 3;
+
+                for (int y = yTop; y <= yBot; y++) {
+                    for (int i = 0; i < prepared.size(); i++) {
+                        final Prepared pr = prepared.get(i);
+                        final double notch;
+
+                        if ((pr.t.bodyInk(pad, x, y, pr.body) < MIN_HOLLOW_INK)
+                                || ((notch = pr.t.notchInk(pad, x, y, pr.notch))
+                                        > MAX_HOLE_INK)) {
+                            continue;
+                        }
+
+                        final double c = pr.t.correlation(pad, x, y, pr.corr);
+
+                        if (c > best[0]) {
+                            best[0] = c;
+                            best[1] = notch;
+                            best[2] = x;
+                            best[3] = y;
+                        }
+
+                        // The whole head too (a natural sign next to a black head can give a core)
+                        if (c >= minGrade) {
+                            final double fc = pr.t.fullCorrelation(pad, x, y, pr.corr, pr.full);
+
+                            if (fc >= MIN_HOLLOW_FULL) {
+                                found.add(new double[] { x, y, c, 0, i, fc });
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for (int x = from; x < to; x++) {
+                for (int p : pitches) {
+                    final int yc = (int) Math.round(staff.pitchToOrdinate(x, p));
+
+                    for (int y = yc - il / 3; y <= yc + il / 3; y++) {
+                        for (int i = 0; i < prepared.size(); i++) {
+                            final Prepared pr = prepared.get(i);
+                            final double notch = pr.t.notchInk(pad, x, y, pr.notch);
+
+                            if (notch > MAX_NOTCH_INK) {
+                                continue;
+                            }
+
+                            final double c = pr.t.correlation(pad, x, y, pr.corr);
+
+                            if (c > best[0]) {
+                                best[0] = c;
+                                best[1] = notch;
+                                best[2] = x;
+                                best[3] = y;
+                            }
+
+                            if (c >= minGrade) {
+                                found.add(new double[] { x, y, c, p, i });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return new Segment(found, best);
     }
 
     //--------------//
@@ -534,6 +594,45 @@ public class CrossTemplate
 
     //~ Inner Classes ------------------------------------------------------------------------------
 
+    //----------//
+    // Prepared //
+    //----------//
+    /** A scaled template with its offsets converted to positions in a padded band. */
+    private static class Prepared
+    {
+        final Scaled t;
+
+        final int[] corr, full, notch, body;
+
+        Prepared (Scaled t,
+                  Band.Pad pad)
+        {
+            this.t = t;
+            corr = pad.offsets(t.dx, t.dy);
+            full = (t.fdx == null) ? null : pad.offsets(t.fdx, t.fdy);
+            notch = pad.offsets(t.ndx, t.ndy);
+            body = pad.offsets(t.idx, t.idy);
+        }
+    }
+
+    //---------//
+    // Segment //
+    //---------//
+    /** The findings of one abscissa segment: same order as a single-thread scan. */
+    private static class Segment
+    {
+        final List<double[]> found;
+
+        final double[] best;
+
+        Segment (List<double[]> found,
+                 double[] best)
+        {
+            this.found = found;
+            this.best = best;
+        }
+    }
+
     //------//
     // Band //
     //------//
@@ -663,6 +762,67 @@ public class CrossTemplate
             final int bx = x - x0;
             final int by = y - y0;
             return ((bx >= 0) && (by >= 0) && (bx < w) && (by < hgt)) ? dark[by][bx] : 0;
+        }
+
+        /**
+         * A copy of the band made white on every side, so that a template offset never leaves
+         * the array: the hot loops then read darkness without an explicit bounds check.
+         *
+         * @param p padding, at least the largest template half size
+         * @return the padded band
+         */
+        Pad padded (int p)
+        {
+            final int st = w + (2 * p);
+            final float[] a = new float[(hgt + (2 * p)) * st];
+
+            for (int y = 0; y < hgt; y++) {
+                System.arraycopy(dark[y], 0, a, ((y + p) * st) + p, w);
+            }
+
+            return new Pad(a, st, p, x0, y0);
+        }
+
+        //----//
+        // Pad //
+        //----//
+        /** The band darkness in a single padded array, indexed from a precomputed offset. */
+        static class Pad
+        {
+            final float[] dark;
+
+            final int stride, pad, x0, y0;
+
+            Pad (float[] dark,
+                 int stride,
+                 int pad,
+                 int x0,
+                 int y0)
+            {
+                this.dark = dark;
+                this.stride = stride;
+                this.pad = pad;
+                this.x0 = x0;
+                this.y0 = y0;
+            }
+
+            int index (int x,
+                       int y)
+            {
+                return (((y - y0) + pad) * stride) + ((x - x0) + pad);
+            }
+
+            int[] offsets (int[] dx,
+                           int[] dy)
+            {
+                final int[] o = new int[dx.length];
+
+                for (int i = 0; i < dx.length; i++) {
+                    o[i] = (dy[i] * stride) + dx[i];
+                }
+
+                return o;
+            }
         }
     }
 
@@ -877,42 +1037,44 @@ public class CrossTemplate
         }
 
         /** Normalized correlation of template and band darkness at (x, y). */
-        double correlation (Band b,
+        double correlation (Band.Pad pad,
                             int x,
-                            int y)
+                            int y,
+                            int[] off)
         {
-            return correlation(b, x, y, dx, dy, tc, tNorm);
+            return correlation(pad, pad.index(x, y), off, tc, tNorm);
         }
 
         /** Normalized correlation on the whole ellipse of a hollow head (core alone else). */
-        double fullCorrelation (Band b,
+        double fullCorrelation (Band.Pad pad,
                                 int x,
-                                int y)
+                                int y,
+                                int[] corrOff,
+                                int[] fullOff)
         {
-            return (fdx == null) ? correlation(b, x, y)
-                    : correlation(b, x, y, fdx, fdy, ftc, ftNorm);
+            return (fullOff == null) ? correlation(pad, pad.index(x, y), corrOff, tc, tNorm)
+                    : correlation(pad, pad.index(x, y), fullOff, ftc, ftNorm);
         }
 
-        private static double correlation (Band b,
-                                           int x,
-                                           int y,
-                                           int[] dx,
-                                           int[] dy,
+        private static double correlation (Band.Pad pad,
+                                           int base,
+                                           int[] off,
                                            double[] tc,
                                            double tNorm)
         {
+            final float[] dark = pad.dark;
             double num = 0;
             double sum = 0;
             double sum2 = 0;
 
-            for (int i = 0; i < dx.length; i++) {
-                final double v = b.at(x + dx[i], y + dy[i]);
+            for (int i = 0; i < off.length; i++) {
+                final double v = dark[base + off[i]];
                 num += tc[i] * v; // tc is centered
                 sum += v;
                 sum2 += v * v;
             }
 
-            final double var = sum2 - ((sum * sum) / dx.length);
+            final double var = sum2 - ((sum * sum) / off.length);
 
             if (var <= 1e-9) {
                 return 0;
@@ -922,19 +1084,22 @@ public class CrossTemplate
         }
 
         /** Mean darkness on every 4th pixel of the head body at (x, y). */
-        double bodyInk (Band b,
+        double bodyInk (Band.Pad pad,
                         int x,
-                        int y)
+                        int y,
+                        int[] off)
         {
-            if (idx.length == 0) {
+            if (off.length == 0) {
                 return 0;
             }
 
+            final float[] dark = pad.dark;
+            final int base = pad.index(x, y);
             double sum = 0;
             int n = 0;
 
-            for (int i = 0; i < idx.length; i += 4) {
-                sum += b.at(x + idx[i], y + idy[i]);
+            for (int i = 0; i < off.length; i += 4) {
+                sum += dark[base + off[i]];
                 n++;
             }
 
@@ -942,21 +1107,24 @@ public class CrossTemplate
         }
 
         /** Mean darkness in the notches of the X at (x, y). */
-        double notchInk (Band b,
+        double notchInk (Band.Pad pad,
                          int x,
-                         int y)
+                         int y,
+                         int[] off)
         {
-            if (ndx.length == 0) {
+            if (off.length == 0) {
                 return 1;
             }
 
+            final float[] dark = pad.dark;
+            final int base = pad.index(x, y);
             double sum = 0;
 
-            for (int i = 0; i < ndx.length; i++) {
-                sum += b.at(x + ndx[i], y + ndy[i]);
+            for (int i = 0; i < off.length; i++) {
+                sum += dark[base + off[i]];
             }
 
-            return sum / ndx.length;
+            return sum / off.length;
         }
 
         /**
