@@ -196,18 +196,32 @@ public class CrossTemplate
         final int bot = (int) Math.ceil(
                 staff.pitchToOrdinate(x0, ((TreeSet<Integer>) pitches).last()) + il) + h;
         final Band band = new Band(image, staff, x0, x1, top, bot, !isHollow());
-        final Band.Pad pad = band.padded(h);
+        final boolean hollow = isHollow();
+        final int pMin = pitches.iterator().next();
+        final int pMax = ((TreeSet<Integer>) pitches).last();
+        final int xs = x0 + h;
+        final int xe = x1 - h;
+
+        // The band rows are set at x0 and clipped to the image, but the scanned ordinates
+        // follow the staff over its whole width (a slanted or bent staff, a band cut by the
+        // page edge): pad the band to the extreme scanned ordinates, as Band.at() read white
+        int yMin = Integer.MAX_VALUE;
+        int yMax = Integer.MIN_VALUE;
+
+        for (int x = xs; x < xe; x++) {
+            final double a = staff.pitchToOrdinate(x, pMin);
+            final double b = staff.pitchToOrdinate(x, pMax);
+            yMin = Math.min(yMin, (int) Math.round(Math.min(a, b)) - il / 3);
+            yMax = Math.max(yMax, (int) Math.round(Math.max(a, b)) + il / 3);
+        }
+
+        final Band.Pad pad = band.padded(h, yMin, yMax);
         final List<Prepared> prepared = new ArrayList<>();
 
         for (Scaled t : ts) {
             prepared.add(new Prepared(t, pad));
         }
 
-        final boolean hollow = isHollow();
-        final int pMin = pitches.iterator().next();
-        final int pMax = ((TreeSet<Integer>) pitches).last();
-        final int xs = x0 + h;
-        final int xe = x1 - h;
         final int segCount = (xe > xs)
                 ? Math.min(4 * Runtime.getRuntime().availableProcessors(), xe - xs) : 0;
         final List<Segment> segments = (segCount <= 0) ? new ArrayList<>()
@@ -768,19 +782,25 @@ public class CrossTemplate
          * A copy of the band made white on every side, so that a template offset never leaves
          * the array: the hot loops then read darkness without an explicit bounds check.
          *
-         * @param p padding, at least the largest template half size
+         * @param p    padding, at least the largest template half size
+         * @param yMin smallest ordinate of a template center (beyond the band if need be)
+         * @param yMax largest ordinate of a template center (beyond the band if need be)
          * @return the padded band
          */
-        Pad padded (int p)
+        Pad padded (int p,
+                    int yMin,
+                    int yMax)
         {
+            final int padTop = p + Math.max(0, y0 - yMin);
+            final int padBot = p + Math.max(0, (yMax + 1) - (y0 + hgt));
             final int st = w + (2 * p);
-            final float[] a = new float[(hgt + (2 * p)) * st];
+            final float[] a = new float[(padTop + hgt + padBot) * st];
 
             for (int y = 0; y < hgt; y++) {
-                System.arraycopy(dark[y], 0, a, ((y + p) * st) + p, w);
+                System.arraycopy(dark[y], 0, a, ((y + padTop) * st) + p, w);
             }
 
-            return new Pad(a, st, p, x0, y0);
+            return new Pad(a, st, p, padTop, x0, y0);
         }
 
         //----//
@@ -791,17 +811,19 @@ public class CrossTemplate
         {
             final float[] dark;
 
-            final int stride, pad, x0, y0;
+            final int stride, pad, padTop, x0, y0;
 
             Pad (float[] dark,
                  int stride,
                  int pad,
+                 int padTop,
                  int x0,
                  int y0)
             {
                 this.dark = dark;
                 this.stride = stride;
                 this.pad = pad;
+                this.padTop = padTop;
                 this.x0 = x0;
                 this.y0 = y0;
             }
@@ -809,7 +831,7 @@ public class CrossTemplate
             int index (int x,
                        int y)
             {
-                return (((y - y0) + pad) * stride) + ((x - x0) + pad);
+                return (((y - y0) + padTop) * stride) + ((x - x0) + pad);
             }
 
             int[] offsets (int[] dx,
