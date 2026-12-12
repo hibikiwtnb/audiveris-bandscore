@@ -62,6 +62,29 @@ public class MedianGrayFilter
     {
         final int width = input.getWidth();
         final int height = input.getHeight();
+
+        if (OpenCv.isAvailable()) {
+            OpenCv.median(
+                    (byte[]) input.getPixels(),
+                    (byte[]) output.getPixels(),
+                    width,
+                    height,
+                    radius);
+            return;
+        }
+
+        filterJava(input, output);
+    }
+
+    /**
+     * Pure-Java version, used when OpenCV is not available.
+     */
+    void filterJava (final ByteProcessor input,
+                     final ByteProcessor output)
+    {
+        final int width = input.getWidth();
+        final int height = input.getHeight();
+
         final int[] histogram = new int[256];
         Arrays.fill(histogram, 0);
 

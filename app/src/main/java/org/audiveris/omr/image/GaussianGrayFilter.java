@@ -121,6 +121,29 @@ public class GaussianGrayFilter
     {
         final int width = input.getWidth();
         final int height = input.getHeight();
+
+        if (OpenCv.isAvailable()) {
+            OpenCv.separable(
+                    (byte[]) input.getPixels(),
+                    (byte[]) output.getPixels(),
+                    width,
+                    height,
+                    kernel.getKernelData(null));
+            return;
+        }
+
+        filterJava(input, output);
+    }
+
+    /**
+     * Pure-Java version, used when OpenCV is not available.
+     */
+    void filterJava (ByteProcessor input,
+                     ByteProcessor output)
+    {
+        final int width = input.getWidth();
+        final int height = input.getHeight();
+
         final byte[] inPixels = new byte[width * height];
         final byte[] outPixels = new byte[width * height];
 

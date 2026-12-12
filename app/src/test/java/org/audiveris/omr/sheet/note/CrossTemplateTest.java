@@ -46,7 +46,7 @@ public class CrossTemplateTest
         final int padH = hgt + (2 * padSize);
         final float[] dark = new float[padH * stride]; // All white (0 variance)
 
-        final CrossTemplate.Band.Pad pad = new CrossTemplate.Band.Pad(dark, stride, padSize, 0, 0);
+        final CrossTemplate.Band.Pad pad = new CrossTemplate.Band.Pad(dark, stride, padSize, padSize, 0, 0);
 
         try (Mat padMat = pad.toMat(padH)) {
             final CrossTemplate.Prepared javaPr = new CrossTemplate.Prepared(scaled, pad);
@@ -80,7 +80,7 @@ public class CrossTemplateTest
         }
 
         final CrossTemplate.Band.Pad pad = new CrossTemplate.Band.Pad(
-                dark, stride, padSize, 100, 200);
+                dark, stride, padSize, padSize, 100, 200);
 
         try (Mat padMat = pad.toMat(padH)) {
             final CrossTemplate.Prepared javaPr = new CrossTemplate.Prepared(scaled, pad);

@@ -120,6 +120,28 @@ public class MorphoProcessor
         final int w = ip.getWidth();
         final int h = ip.getHeight();
         final byte[] pixels = (byte[]) ip.getPixels();
+
+        if (OpenCv.isAvailable()) {
+            OpenCv.flatClose(pixels, w, h, halfWidths);
+            return;
+        }
+
+        closeJava(pixels, w, h, halfWidths);
+    }
+
+    /**
+     * Pure-Java flat closing, used when OpenCV is not available.
+     *
+     * @param pixels     pixels, modified in place
+     * @param w          width
+     * @param h          height
+     * @param halfWidths per row of the element, half width or -1
+     */
+    static void closeJava (byte[] pixels,
+                           int w,
+                           int h,
+                           int[] halfWidths)
+    {
         final byte[] dilated = new byte[pixels.length];
         final byte[] closed = new byte[pixels.length];
         extremum(pixels, dilated, w, h, halfWidths, true);

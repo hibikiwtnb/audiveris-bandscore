@@ -23,6 +23,7 @@ package org.audiveris.omr.sheet.note;
 
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.image.OpenCv;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.glyph.ShapeSet.HeadMotif;
 import static org.audiveris.omr.image.PixelSource.BACKGROUND;
@@ -54,8 +55,6 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
 import java.net.URL;
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -144,31 +143,6 @@ public class CrossTemplate
     /** Loaded templates, per folder and shape (null when the folder has no such template). */
     private static final Map<String, CrossTemplate> loaded = new HashMap<>();
 
-    /**
-     * Whether to use OpenCV (C++ via Bytedeco) for template matching.
-     * Set {@code -Daudiveris.crosstemplate.opencv=false} to use the pure-Java #649 path.
-     */
-    public static final boolean USE_OPENCV = Boolean.parseBoolean(
-            System.getProperty("audiveris.crosstemplate.opencv", "true"));
-
-    private static final boolean OPENCV_AVAILABLE = checkOpenCv();
-
-    private static boolean checkOpenCv ()
-    {
-        if (!USE_OPENCV) {
-            return false;
-        }
-
-        try {
-            try (Mat m = new Mat(1, 1, opencv_core.CV_32FC1)) {
-                return !m.empty();
-            }
-        } catch (Throwable ex) {
-            logger.warn("OpenCV unavailable for CrossTemplate, falling back to Java", ex);
-            return false;
-        }
-    }
-
     //~ Instance fields ----------------------------------------------------------------------------
 
     /** The template images: cross, then cross on a line if any (or slash). */
@@ -252,7 +226,7 @@ public class CrossTemplate
         final List<Prepared> prepared = new ArrayList<>();
         final int padH = pad.dark.length / pad.stride;
 
-        try (Mat padMat = (OPENCV_AVAILABLE && !hollow) ? pad.toMat(padH) : null) {
+        try (Mat padMat = (OpenCv.isAvailable() && !hollow) ? pad.toMat(padH) : null) {
             for (Scaled t : ts) {
                 prepared.add(new Prepared(t, pad, padMat, padH, hollow));
             }
@@ -758,7 +732,7 @@ public class CrossTemplate
                         tBuf[idx] = (float) t.tc[i];
                     }
 
-                    putFloats(templ, tBuf);
+                    OpenCv.putFloats(templ, tBuf);
                     opencv_imgproc.matchTemplate(
                             padMat,
                             templ,
@@ -773,8 +747,8 @@ public class CrossTemplate
                         mBuf[idx] = 1;
                     }
 
-                    putFloats(templ, tBuf);
-                    putBytes(mask, mBuf);
+                    OpenCv.putFloats(templ, tBuf);
+                    OpenCv.putBytes(mask, mBuf);
                     opencv_imgproc.matchTemplate(
                             padMat,
                             templ,
@@ -783,7 +757,7 @@ public class CrossTemplate
                             mask);
                 }
 
-                return toFloatArray(res);
+                return OpenCv.toFloatArray(res);
             }
         }
 
@@ -805,7 +779,7 @@ public class CrossTemplate
             try (Mat kernel = new Mat(n, n, opencv_core.CV_32FC1);
                  Mat res = new Mat();
                  Point anchor = new Point(-1, -1)) {
-                putFloats(kernel, kBuf);
+                OpenCv.putFloats(kernel, kBuf);
                 opencv_imgproc.filter2D(
                         padMat,
                         res,
@@ -814,38 +788,11 @@ public class CrossTemplate
                         anchor,
                         0,
                         opencv_core.BORDER_CONSTANT);
-                return toFloatArray(res);
+                return OpenCv.toFloatArray(res);
             }
         }
     }
 
-    private static void putFloats (Mat mat,
-                                   float[] data)
-    {
-        final FloatBuffer buf = mat.createBuffer();
-        buf.put(data);
-    }
-
-    private static void putBytes (Mat mat,
-                                  byte[] data)
-    {
-        final ByteBuffer buf = mat.createBuffer();
-        buf.put(data);
-    }
-
-    private static float[] toFloatArray (Mat mat)
-    {
-        if (!mat.isContinuous()) {
-            try (Mat cont = mat.clone()) {
-                return toFloatArray(cont);
-            }
-        }
-
-        final float[] arr = new float[mat.rows() * mat.cols()];
-        final FloatBuffer buf = mat.createBuffer();
-        buf.get(arr);
-        return arr;
-    }
 
     //---------//
     // Segment //
@@ -1067,7 +1014,7 @@ public class CrossTemplate
             Mat toMat (int rows)
             {
                 final Mat mat = new Mat(rows, stride, opencv_core.CV_32FC1);
-                putFloats(mat, dark);
+                OpenCv.putFloats(mat, dark);
                 return mat;
             }
         }
