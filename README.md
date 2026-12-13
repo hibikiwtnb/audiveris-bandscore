@@ -10,12 +10,12 @@
 針對**樂團譜／鍵盤譜（bandscore）**改修的 [Audiveris](https://github.com/Audiveris/audiveris) 分支。
 目標是讓 OMR 直接輸出**可以在 MuseScore 正確播放的 MusicXML**，把原本辨識完還得手動修補的問題，移到 Audiveris 核心裡一次解決。
 
-- **目前版本**：[v5.12.0-bandscore.3](https://github.com/hibikiwtnb/audiveris-bandscore/releases/tag/v5.12.0-bandscore.3)，在上一版之後新增 27 個提交，只更新 `skill/` 流程；Audiveris 引擎（`app/`）未變，macOS、Windows 預編譯 zip 沿用 [v5.12.0-bandscore.2](https://github.com/hibikiwtnb/audiveris-bandscore/releases/tag/v5.12.0-bandscore.2)。
-- **本版重點**：八度線（8va/8vb）改用精確時間與小節對照、不猜測配對，並與 Audiveris 原生八度線配對、衝突時安全還原；補上缺少的音符類型、移除小節尾多餘 forward、檢查跨聲部小節長度；頁緣窄小節只列候選、驗證後才刪；合併跨頁的 1st ending；吉他與貝斯降八度移調並修正誤讀的低音譜號；新增唯讀的反覆與房子稽核工具。
+- **目前版本**：[v5.12.0-bandscore.4](https://github.com/hibikiwtnb/audiveris-bandscore/releases/tag/v5.12.0-bandscore.4)，在上一版之後新增 22 個提交；本版動到 Audiveris 引擎（`app/`），macOS arm64、macOS x64、Windows x64 預編譯 zip 見該 Release。
+- **本版重點**：樂隊譜辨識提速 21%–33%——`CrossTemplate` 改用補齊的小節帶、缺口預篩與平行掃描，多聲部樂隊譜整首 OMR 時間約從 22–34 分鐘降到 15–23 分鐘；新增可選的 OpenCV（Bytedeco）路徑，多曲實測輸出 MusicXML 完全相同、整體速度差異可忽略（提速來自 Java 端），故預設關閉，加 `-Daudiveris.opencv=true` 才啟用；`skill/` 新增從總譜掃描擷取單一樂器聲部（`extract_parts.py`）、合併首頁作者資訊到標題框、`verify_musescore.py` 對異常小節長度回報失敗，並支援一字一音歌詞提示與漏掉伴奏聲部的稽核。
 - 基底：上游 Audiveris **5.12.0**（`598d16410`），改動見第 2 節
 - 分支：`bandscore`（預設分支）
 - 授權：與上游相同，[AGPL-3.0](LICENSE)
-- **下載**：macOS 和 Windows 的預編譯 zip 在 [v5.12.0-bandscore.2 Release](https://github.com/hibikiwtnb/audiveris-bandscore/releases/tag/v5.12.0-bandscore.2)（需要 Java 25；bandscore.3 引擎未變，沿用這份 zip，`skill/` 請取本版原始碼）；播放與檢查請搭配 [MuseScore-Bandscore](https://github.com/hibikiwtnb/MuseScore/releases)
+- **下載**：預編譯 zip 在 [v5.12.0-bandscore.4 Release](https://github.com/hibikiwtnb/audiveris-bandscore/releases/tag/v5.12.0-bandscore.4)，共三份：[Audiveris-Bandscore-macos-arm64.zip](https://github.com/hibikiwtnb/audiveris-bandscore/releases/download/v5.12.0-bandscore.4/Audiveris-Bandscore-macos-arm64.zip)、[Audiveris-Bandscore-macos-x64.zip](https://github.com/hibikiwtnb/audiveris-bandscore/releases/download/v5.12.0-bandscore.4/Audiveris-Bandscore-macos-x64.zip)、[Audiveris-Bandscore-windows-x64.zip](https://github.com/hibikiwtnb/audiveris-bandscore/releases/download/v5.12.0-bandscore.4/Audiveris-Bandscore-windows-x64.zip)（需要 Java 25）；播放與檢查請搭配 [MuseScore-Bandscore](https://github.com/hibikiwtnb/MuseScore/releases)
 - **AI 轉譜流程**：[`skill/`](skill/README.md) 是給 AI agent 的作業手冊和工具，把樂隊總譜 PDF 一路轉成可播放的 MusicXML；圖解說明書可以[線上閱讀](https://hibikiwtnb.github.io/audiveris-bandscore/)（原始檔在 [`skill/docs/guide/`](skill/docs/guide/index.html)）
 - **對照校閱**：[`skill/tools/proof_pairs.py`](skill/tools/proof_pairs.py) 把 OMR 結果切成「原譜一行（約 4 小節）× 最多兩行譜表」的單位，上半是原譜、下半是同樣小節的 MusicXML 渲染，小節線上下對齊，`%`、行首譜號調號都和原譜一樣，另附音符清單。校對（人或 AI agent）只要找上下的不同。
 - 回報問題、提議改進：[CONTRIBUTING.md](CONTRIBUTING.md)
