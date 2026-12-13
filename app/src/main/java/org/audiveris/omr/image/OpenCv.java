@@ -37,8 +37,8 @@ import java.nio.FloatBuffer;
  * pixel kernels that use it: head template matching (CrossTemplate) and the BEAMS spot buffer
  * (median, gaussian, gray closing).
  * <p>
- * Each kernel keeps its pure-Java code and uses it when OpenCV is disabled
- * ({@code -Daudiveris.opencv=false}) or cannot be loaded.
+ * Each kernel keeps its pure-Java code and uses it by default or when OpenCV cannot be loaded;
+ * pass {@code -Daudiveris.opencv=true} to opt into OpenCV.
  * The OpenCV versions are written to give the very same pixels as the Java ones.
  */
 public final class OpenCv
@@ -47,9 +47,9 @@ public final class OpenCv
 
     private static final Logger logger = LoggerFactory.getLogger(OpenCv.class);
 
-    /** Whether OpenCV may be used, {@code -Daudiveris.opencv=false} to stick to Java. */
+    /** Whether OpenCV may be used; default false (Java), {@code -Daudiveris.opencv=true} to enable. */
     public static final boolean ENABLED = Boolean.parseBoolean(
-            System.getProperty("audiveris.opencv", "true"));
+            System.getProperty("audiveris.opencv", "false"));
 
     private static final boolean AVAILABLE = check();
 

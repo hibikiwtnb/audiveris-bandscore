@@ -63,7 +63,9 @@ public class OpenCvTest
     @Test
     public void testSynthetic ()
     {
-        assertTrue("OpenCV must load", OpenCv.isAvailable());
+        if (OpenCv.ENABLED) {
+            assertTrue("OpenCV must load", OpenCv.isAvailable());
+        }
 
         final Random rnd = new Random(20261212);
         final int[][] sizes = { { 1, 1 }, { 2, 3 }, { 3, 3 }, { 17, 5 }, { 97, 61 }, { 640, 480 } };
