@@ -83,7 +83,7 @@ python tools/run_audiveris.py S S/input/omr_in/*.png
 - log 裡有 OCR 失敗的那次算失敗、重試（Audiveris 遇到 OCR 失敗會照樣輸出沒有文字的結果）。
 - 每頁最多重試 3 次，成功後搬到 `raw/`（`.mxl` + `.omr`）；已完成的頁會跳過。
 - **binary 要是最新版**：`git pull` 後在 repo 根目錄重新編譯（`./gradlew :app:installDist -x test`；原始檔為 CRLF，手改時保持）。
-- 一次只跑一個進程（Audiveris 與 PaddleOCR 都吃記憶體）；長批次用 `setsid` 背景執行並寫進度到檔案（見 DEVELOPMENT.md）。
+- 預設同時跑 4 頁（`--jobs 4`，每頁仍各自一個 Audiveris 進程，輸出跟一頁一頁跑相同；4 頁同跑約用 3 GB 記憶體），記憶體或 CPU 不夠的機器用 `--jobs 1`。同一時間只跑一首（一個 `run_audiveris.py`）；長批次用 `setsid` 背景執行並寫進度到檔案（見 DEVELOPMENT.md）。
 - 偶發 `FileSystemAlreadyExistsException`（存 `.omr` 時）重試即過；log 先出現 `UnmarshalException` 的是真崩潰，重試無效，要修原始碼。
 - 已存好的 `.omr` 只改了匯出邏輯時，可 `Audiveris -batch -export -output <dir> -- <page>.omr` 重新匯出，不必重跑 OMR。
 

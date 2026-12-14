@@ -80,7 +80,7 @@ def main():
             resume = True
         elif a in ("--no-mask-header", "--mask-header"):
             extra_av_args.append(a)
-        elif a in ("--mask-start-page", "--mask-max-ratio", "--mask-ink-thresh", "--mask-fixed-ratio"):
+        elif a in ("--mask-start-page", "--mask-max-ratio", "--mask-ink-thresh", "--mask-fixed-ratio", "--jobs"):
             extra_av_args.extend([a, sys.argv[i + 1]])
             i += 1
         elif a.startswith("--"):

@@ -11,6 +11,8 @@ Options:
     --mask-max-ratio <F>     Max height fraction to search for header (default: 0.08)
     --mask-ink-thresh <N>    Dark pixel threshold per row for ink detection (default: 25)
     --mask-fixed-ratio <F>   Override auto-gap detection with a fixed cut ratio (e.g. 0.03)
+    --jobs <N>               Pages processed at the same time, one Audiveris process each
+                             (default: half the CPU threads, at most 4; 1 = one by one)
 
 Configuration can also be set in <song dir>/context/audiveris_hints.txt:
     header_mask=false
@@ -44,6 +46,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 from PIL import Image
@@ -152,7 +155,10 @@ parser.add_argument("--mask-ink-thresh", type=int, default=None,
 parser.add_argument("--mask-fixed-ratio", type=float, default=None,
                     help="Override auto-gap detection with fixed cut ratio (e.g. 0.03)")
 
+parser.add_argument("--jobs", type=int, default=min(4, max(1, (os.cpu_count() or 2) // 2)),
+                    help="Pages processed at the same time (default: half the CPU threads, at most 4)")
 cli_args = parser.parse_args()
+jobs = max(1, cli_args.jobs)
 song_dir = os.path.abspath(cli_args.song_dir)
 
 # Expand any wildcard paths if present
@@ -291,8 +297,12 @@ def half_factor(base):
     return (meta["page_crop"][3] - meta["page_crop"][1]) / float(meta["crop"][3] - meta["crop"][1])
 
 
-# 4. Transcription Loop
-for img in images:
+# 4. Transcription: one Audiveris process per page, --jobs pages at a time.
+# A page uses about two of the CPU threads on average (most steps run on one thread),
+# so pages run side by side; each page is still processed alone in its own JVM, so its
+# output is the same as in a one-by-one run.  After a failed page no new page starts,
+# the running ones finish, and the script stops with exit code 1.
+def run_page(img):
     base = os.path.splitext(os.path.basename(img))[0]
     half = half_of(base)
     factor = half_factor(base) if half == 'a' else 1.0
@@ -302,7 +312,7 @@ for img in images:
     target_omr = os.path.join(raw_out, f"{base}.omr")
     if os.path.exists(target_mxl) and os.path.exists(target_omr) and os.path.getsize(target_mxl) > 0:
         print(f"{base}: already completed, skipping.", flush=True)
-        continue
+        return True
 
     staged_png = os.path.join(in_dir, f"{base}.png")
     page_num = get_page_number(base)
@@ -333,22 +343,27 @@ for img in images:
     if not did_mask:
         shutil.copy(img, staged_png)
 
+    # Each page writes to its own folder: pages run side by side (--jobs), and the
+    # clean-up and move below only see that page's files.
+    page_out = os.path.join(out_dir, base)
+    os.makedirs(page_out, exist_ok=True)
+
     ok = False
     for attempt in (1, 2, 3):
         if use_paddle:
             check_paddle()
 
-        for f in glob.glob(os.path.join(out_dir, f"{base}*")):
+        for f in glob.glob(os.path.join(page_out, f"{base}*")):
             os.remove(f)
 
-        cmd = [audiveris_bin, "-batch", "-transcribe", "-export", "-output", out_dir] + args_av \
+        cmd = [audiveris_bin, "-batch", "-transcribe", "-export", "-output", page_out] + args_av \
             + (HALF_ARGS if half else []) + ["--", staged_png]
         log_file = os.path.join(logs_dir, f"{base}.try{attempt}.log")
         with open(log_file, "w", encoding="utf-8") as log_fp:
             subprocess.run(cmd, env=env_vars, stdout=log_fp, stderr=subprocess.STDOUT, text=True)
 
-        has_mxl = os.path.exists(os.path.join(out_dir, f"{base}.mxl")) or len(glob.glob(os.path.join(out_dir, f"{base}.mvt*.mxl"))) > 0
-        has_omr = os.path.exists(os.path.join(out_dir, f"{base}.omr"))
+        has_mxl = os.path.exists(os.path.join(page_out, f"{base}.mxl")) or len(glob.glob(os.path.join(page_out, f"{base}.mvt*.mxl"))) > 0
+        has_omr = os.path.exists(os.path.join(page_out, f"{base}.omr"))
 
         if use_paddle and (has_mxl or has_omr):
             with open(log_file, encoding="utf-8", errors="replace") as log_fp:
@@ -358,7 +373,7 @@ for img in images:
 
         if has_mxl and has_omr:
             ok = True
-            for f in glob.glob(os.path.join(out_dir, f"{base}*")):
+            for f in glob.glob(os.path.join(page_out, f"{base}*")):
                 shutil.move(f, os.path.join(raw_out, os.path.basename(f)))
             print(f"{base}: ok (try {attempt})", flush=True)
             break
@@ -366,4 +381,17 @@ for img in images:
 
     if not ok:
         print(f"{base}: FAILED, see {logs_dir}/{base}.try*.log", flush=True)
-        sys.exit(1)
+    shutil.rmtree(page_out, ignore_errors=True)
+    return ok
+
+
+with ThreadPoolExecutor(max_workers=jobs) as pool:
+    futures = [pool.submit(run_page, img) for img in images]
+    failed = False
+    for fut in as_completed(futures):
+        if not fut.result():
+            failed = True
+            for other in futures:
+                other.cancel()
+if failed:
+    sys.exit(1)
