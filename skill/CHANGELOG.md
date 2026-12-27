@@ -2,6 +2,10 @@
 
 這裡只記 `skill/`（AI agent 用的 BandScore 流程、工具、模板、文件）的變更。Audiveris 本體（Java）的改進見根目錄 README 第 2 節。日期是同步到本 repo 的日期，括號裡是 commit。
 
+## 2026-12-27：頁眉塗白的安全判斷
+
+- **`tools/run_audiveris.py`**：塗白頁眉前先檢查，待塗白區墨量超過整頁面積的 0.3%，或塗白線會切到譜表，就保留原圖並印出 WARN。修正頁眉緊貼第一行譜表時譜表頂部被塗掉、又沒有提示的問題。（[#8](https://github.com/hibikiwtnb/audiveris-bandscore/issues/8)）
+
 ## 2026-11-22：第一頁作者欄與標題
 
 - **`tools/fix_credits.py`（新）**：把第一頁的多個作者行依原譜順序併成一個 composer creator、將 `- Title:` 寫入 `<work-title>`，並把被誤讀成第一系統上方文字的作家行移回作者欄；第 2 頁以後的頁碼／OCR credit 刪除。MuseScore 匯入時建立標題置中、作者欄靠右且不重疊的標準標題框。由 `bandscore_postprocess.py` 在合併後執行。（`a6d58136d`）

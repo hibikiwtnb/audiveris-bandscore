@@ -62,6 +62,7 @@ org.audiveris.omr.sheet.grid.StaffProjector.gapThreshold=0.8
 - `header_mask_start_page=2`：起始遮蔽頁碼（預設 2，第 1 頁完整保留不塗白）。
 - `header_mask_max_ratio=0.08`：天頭搜尋高度上限（預設佔頁高 8%）。
 - `header_mask_fixed_ratio=0.03`：選填。指定固定高度比例直接塗白，略過自動白縫偵測。
+- 塗白前的安全判斷（自動與固定比例都適用）：待塗白區的墨量超過整頁面積的 0.3%，或塗白線會切到譜表，就不塗白，並印出 `WARN <頁>: header masking skipped, ...`。看到 WARN 時檢查該頁頁眉有沒有被讀成標題或文字。
 
 ### `split_pages`（切半頁）
 - **識別研究的基準**（使用者 2026-10-06 決定）：比較與改進 Audiveris 識別時，以半頁的結果為準；開關保留，做不到切頁的譜（橫排）與回退時關掉。

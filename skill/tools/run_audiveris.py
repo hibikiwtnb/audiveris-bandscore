@@ -139,6 +139,37 @@ def detect_header_cut(img_path, max_ratio=0.08, ink_thresh=25, min_gap=3):
     return None, "no valid gap after header"
 
 
+# Ink allowed in the masked strip, as a share of the whole page area.  The share of the strip
+# itself does not separate good from bad: a correct cut close under a dense title has 14%.
+MASK_MAX_INK = 0.003
+
+
+def mask_risk(img, cut_y, factor=1.0):
+    """Why whitening rows 0..cut_y could erase music, or None if it is safe.
+
+    factor is the page height over the image height (> 1 for a half page).
+    """
+    ink = np.asarray(img.convert('L')) < 200
+    page_h = ink.shape[0] * factor
+    share = ink[:cut_y].sum() / (page_h * ink.shape[1])
+    if share > MASK_MAX_INK:
+        return f"too much ink above y={cut_y}: {share:.2%} of the page, limit {MASK_MAX_INK:.2%}"
+
+    # Staff lines: long horizontal runs with another one close by (a title rule is alone);
+    # the scan border at the very top is left out.  Rows just below the cut are read too, so
+    # that a cut between the first two lines of a staff is seen.
+    near = 0.01 * page_h
+    length, _ = longest_runs(close_gaps(ink[:int(cut_y + near) + 1]))
+    rows = np.nonzero(length >= 0.15 * ink.shape[1])[0]
+    rows = rows[rows > near]
+    if len(rows):
+        lines = np.array([o.mean() for o in np.split(rows, np.nonzero(np.diff(rows) > 1)[0] + 1)])
+        for y in lines[lines < cut_y]:
+            if (np.abs(lines - y) < near).sum() > 1:
+                return f"y={cut_y} cuts into the staff that starts at y={int(y)}"
+    return None
+
+
 parser = argparse.ArgumentParser(description="Run patched Audiveris on OMR input pages.")
 parser.add_argument("song_dir", help="Path to song directory")
 parser.add_argument("images", nargs="+", help="Page image files")
@@ -178,6 +209,7 @@ if not images:
 
 # 1. Environment & Binaries (all from environment.txt, nothing is guessed)
 import env
+from page_regions import close_gaps, longest_runs
 cfg = env.load(('JAVA_HOME', 'AUDIVERIS_BIN', 'WORK_DIR'))
 java_home = cfg['JAVA_HOME']
 audiveris_bin = cfg['AUDIVERIS_BIN']
@@ -319,26 +351,24 @@ def run_page(img):
 
     did_mask = False
     if mask_header and page_num >= mask_start_page and half != 'b':
+        im = Image.open(img)
         if mask_fixed_ratio is not None:
-            im = Image.open(img)
             cut_y = int(im.height * min(1.0, mask_fixed_ratio * factor))
-            arr = np.asarray(im).copy()
-            arr[:cut_y] = 255
-            Image.fromarray(arr).save(staged_png)
-            print(f"{base}: masked running header with fixed ratio {mask_fixed_ratio} (cut at y={cut_y})", flush=True)
-            did_mask = True
+            reason = f"fixed ratio {mask_fixed_ratio}, cut at y={cut_y}"
         else:
             cut_y, reason = detect_header_cut(img, max_ratio=min(1.0, mask_max_ratio * factor),
                                               ink_thresh=mask_ink_thresh)
-            if cut_y is not None:
-                im = Image.open(img)
-                arr = np.asarray(im).copy()
-                arr[:cut_y] = 255
-                Image.fromarray(arr).save(staged_png)
-                print(f"{base}: masked running header ({reason})", flush=True)
-                did_mask = True
-            else:
-                print(f"{base}: header masking skipped ({reason})", flush=True)
+        risk = mask_risk(im, cut_y, factor) if cut_y is not None else None
+        if cut_y is None:
+            print(f"{base}: header masking skipped ({reason})", flush=True)
+        elif risk:
+            print(f"WARN {base}: header masking skipped, {risk} ({reason})", flush=True)
+        else:
+            arr = np.asarray(im).copy()
+            arr[:cut_y] = 255
+            Image.fromarray(arr).save(staged_png)
+            print(f"{base}: masked running header ({reason})", flush=True)
+            did_mask = True
 
     if not did_mask:
         shutil.copy(img, staged_png)
