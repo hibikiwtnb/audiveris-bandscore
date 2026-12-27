@@ -85,6 +85,11 @@ org.audiveris.omr.sheet.grid.StaffProjector.gapThreshold=0.8
   - 所以**順序與每個樂器的譜表數是硬條件**，必須和原譜完全一致；名稱不決定對應。
   - 找到的譜表比 partsHint 還多時排不出位置，會寫 WARN `staves not ranked`，該系統改用譜表數加名稱比對（容忍羅馬數字 `I/II` 被讀成 `1/2/l/|`），鼓譜表的叉頭也不會找。
   - 全名與縮寫都寫（`Strings I|Str. I`），聲部名稱用它們。
+- **按頁／按 System 的例外**：某頁或某個 System 只印部分聲部、譜表間又沒留空位時（合唱譜常見），排位會失敗或排錯。在同一行 `partsHint` 最後用 `;` 接上例外，列出那裡印出的聲部，例如 `B.Solo:1:lyrics; Choir|Ch.:2:lyrics; Piano|Pno.:2; @p1: Choir, Piano; @p2s1: Piano`。
+  - `@p1: ...` 是第 1 頁整頁，`@p2s1: ...` 是第 2 頁由上往下第 1 個 System；同一處兩者都有時以 System 的為準。沒指定的位置沿用預設。
+  - 頁碼是頁圖檔名的 `pNN`。`split_pages=true` 時 System 在各半頁內重新起算，要寫明半頁：`@p2as1`（上半頁）、`@p2bs1`（下半頁）；`@p2`（不寫 System）對兩個半頁都有效，也可以只寫 `@p2a`。
+  - 聲部寫預設提示裡的全名或縮寫，逗號分隔，順序與預設相同；譜表數與標記沿用預設，不重寫。
+  - 名稱或順序錯，整個 partsHint 失效並寫 WARN（`Invalid partsHint constant`）；格式錯或切半頁時漏寫 a／b，`run_audiveris.py` 直接報錯停止。
 - **`:lyrics`**：人聲聲部加上它，例如 `Vocal|Vo.:1:lyrics; Chorus|Cho.:1:lyrics; ...`。只要有任一聲部加了標記，**只有這些聲部下方的文字能判成歌詞**，其他位置的譜面文字（pizz.、音色標示…）一律判成 `<words>`。
   - 沒有任何標記時，哪裡都可以判成歌詞。
   - 某一行的譜表數對不上 partsHint 時，該行不判歌詞（人聲歌詞頂多漏一行）。

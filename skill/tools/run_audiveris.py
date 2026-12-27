@@ -28,6 +28,8 @@ tablature staves were lost (kept at the 2.0x default).
 
 Paths come from environment.txt (JAVA_HOME, AUDIVERIS_BIN, WORK_DIR).  Reads
 <song dir>/context/audiveris_hints.txt, writes <song dir>/raw/.
+partsHint exceptions name a page of the song ("@p2: Choir, Piano", "@p2s1: Piano"; "@p2a..." or
+"@p2b..." for a half page): each page gets its own ones, as sheet 1 of its book.
 A relative templateDir in the hints (templates/<book>) is taken from the repo root.
 Backslashes in the hints are passed as literal characters (Windows paths).
 PaddleOCR is the OCR engine of Audiveris (ocrEngine=tesseract in the hints to use Tesseract):
@@ -329,6 +331,36 @@ def half_factor(base):
     return (meta["page_crop"][3] - meta["page_crop"][1]) / float(meta["crop"][3] - meta["crop"][1])
 
 
+HINT_EXCEPTION = re.compile(r'@p(\d+)([ab]?)((?:s\d+)?)\s*:', re.I)
+
+
+def page_args(args, page_num, half):
+    """args with the partsHint exceptions of this page only, renumbered as sheet 1 (each page is
+    a book of one sheet)."""
+    out = []
+    for arg in args:
+        if '.partsHint=' in arg:
+            key, _, value = arg.partition('=')
+            tokens = []
+            for token in value.split(';'):
+                token = token.strip()
+                m = HINT_EXCEPTION.match(token)
+                if token.startswith('@') and not m:
+                    sys.exit(f"Error: invalid partsHint exception {token!r} (audiveris_hints.txt).")
+                if m:
+                    page, side, system = int(m.group(1)), m.group(2).lower(), m.group(3)
+                    if page != page_num or (side and side != half):
+                        continue
+                    if half and system and not side:
+                        sys.exit(f"Error: {token!r}: page {page} is split, tell the half: "
+                                 f"@p{page}a{system} or @p{page}b{system} (audiveris_hints.txt).")
+                    token = f"@p1{system}:{token[m.end():]}"
+                tokens.append(token)
+            arg = key + '=' + '; '.join(tokens)
+        out.append(arg)
+    return out
+
+
 # 4. Transcription: one Audiveris process per page, --jobs pages at a time.
 # A page uses about two of the CPU threads on average (most steps run on one thread),
 # so pages run side by side; each page is still processed alone in its own JVM, so its
@@ -386,7 +418,8 @@ def run_page(img):
         for f in glob.glob(os.path.join(page_out, f"{base}*")):
             os.remove(f)
 
-        cmd = [audiveris_bin, "-batch", "-transcribe", "-export", "-output", page_out] + args_av \
+        cmd = [audiveris_bin, "-batch", "-transcribe", "-export", "-output", page_out] \
+            + page_args(args_av, page_num, half) \
             + (HALF_ARGS if half else []) + ["--", staged_png]
         log_file = os.path.join(logs_dir, f"{base}.try{attempt}.log")
         with open(log_file, "w", encoding="utf-8") as log_fp:
@@ -414,6 +447,10 @@ def run_page(img):
     shutil.rmtree(page_out, ignore_errors=True)
     return ok
 
+
+for image in images:    # Stop on a wrong partsHint exception before any page starts
+    base_name = os.path.splitext(os.path.basename(image))[0]
+    page_args(args_av, get_page_number(base_name), half_of(base_name))
 
 with ThreadPoolExecutor(max_workers=jobs) as pool:
     futures = [pool.submit(run_page, img) for img in images]

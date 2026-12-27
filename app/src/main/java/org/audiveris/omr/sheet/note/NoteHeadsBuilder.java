@@ -1507,7 +1507,7 @@ public class NoteHeadsBuilder
                     "System#{}: {} staves vs {} in parts hint, staves not ranked",
                     system.getId(),
                     staves.size(),
-                    expected);
+                    printedRanks(system).size());
 
             return set;
         }
@@ -1590,6 +1590,9 @@ public class NoteHeadsBuilder
      * Such tablatures are thus left out of the hinted system, the other staves are placed by
      * the room they leave (see {@link #roomSlots}), and the tablature ranks are then skipped.
      * A tablature sits close to its staff, it would not leave the room of a typical staff.
+     * <p>
+     * An exception of the parts hint for this sheet or system tells the only staves printed:
+     * the staves found are then placed among them.
      *
      * @param system   the system at hand
      * @param expected the staff count of the hinted complete system
@@ -1598,39 +1601,63 @@ public class NoteHeadsBuilder
     public static int[] staffSlots (SystemInfo system,
                                     int expected)
     {
-        final int[] seen = lineSlots(system, expected);
+        // The staves printed in this system, all of them unless the hint has an exception
+        final List<Integer> printed = printedRanks(system);
+        final int[] seen = lineSlots(system, printed.size());
 
         if (seen != null) {
-            return seen;
+            return toRanks(seen, printed);
         }
 
         final List<Boolean> tab4 = PartCollation.getHintedTab4Staves();
         final int n = system.getStaves().size();
 
         if ((tab4 == null) || (tab4.size() != expected)) {
-            return roomSlots(system, expected);
+            return toRanks(roomSlots(system, printed.size()), printed);
         }
 
         final List<Integer> others = new ArrayList<>();
 
-        for (int r = 0; r < expected; r++) {
+        for (int r : printed) {
             if (!tab4.get(r)) {
                 others.add(r);
             }
         }
 
         if (n > others.size()) {
-            return roomSlots(system, expected);
+            return toRanks(roomSlots(system, printed.size()), printed);
         }
 
-        final int[] slots = roomSlots(system, others.size());
+        return toRanks(roomSlots(system, others.size()), others);
+    }
 
-        if (slots == null) {
-            return null;
-        }
+    //--------------//
+    // printedRanks //
+    //--------------//
+    private static List<Integer> printedRanks (SystemInfo system)
+    {
+        return PartCollation.getPrintedRanks(
+                system.getSheet().getStub().getNumber(),
+                system.getId());
+    }
 
-        for (int i = 0; i < n; i++) {
-            slots[i] = others.get(slots[i]);
+    //---------//
+    // toRanks //
+    //---------//
+    /**
+     * Convert indices in a list of ranks to these ranks.
+     *
+     * @param slots the indices, modified in place, perhaps null
+     * @param ranks the ranks
+     * @return the ranks, or null if no indices
+     */
+    private static int[] toRanks (int[] slots,
+                                  List<Integer> ranks)
+    {
+        if (slots != null) {
+            for (int i = 0; i < slots.length; i++) {
+                slots[i] = ranks.get(slots[i]);
+            }
         }
 
         return slots;

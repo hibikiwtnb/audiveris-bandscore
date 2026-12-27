@@ -36,6 +36,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /**
  * Class <code>PartCollation</code> is in charge of collecting and combining parts across
@@ -600,6 +603,8 @@ public class PartCollation
      * The optional ":gmN" flag sets the MIDI program (General MIDI, 1..128) of the part.
      * The optional ":oneline" flag is used by {@link #hasHintedOneLine()},
      * the optional ":capoN" and ":downN" flags by {@link #getHintedCapos()}.
+     * The exceptions for a sheet or a system ("@p2s1: Piano") are used by
+     * {@link #getPrintedRanks(int, int)}.
      *
      * @return the hinted logicals, or null if no (valid) hint
      */
@@ -614,7 +619,7 @@ public class PartCollation
         try {
             final List<LogicalPart> logicals = new ArrayList<>();
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -654,7 +659,7 @@ public class PartCollation
 
             return logicals.isEmpty() ? null : logicals;
         } catch (Exception ex) {
-            logger.warn("Invalid partsHint constant: \"{}\"", str);
+            logger.warn("Invalid partsHint constant: \"{}\" {}", str, ex.getMessage());
             return null;
         }
     }
@@ -684,7 +689,7 @@ public class PartCollation
         }
 
         try {
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -726,7 +731,7 @@ public class PartCollation
         }
 
         try {
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (!token.isEmpty() && HintEntry.parse(token).oneLine) {
@@ -762,7 +767,7 @@ public class PartCollation
         }
 
         try {
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -807,7 +812,7 @@ public class PartCollation
             final List<Boolean> flags = new ArrayList<>();
             boolean any = false;
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -826,6 +831,82 @@ public class PartCollation
         } catch (Exception ex) {
             return null;
         }
+    }
+
+    //------------//
+    // partTokens //
+    //------------//
+    /**
+     * Report the part tokens of the parts hint, without its exceptions, which are checked.
+     *
+     * @param str the parts hint
+     * @return the tokens of the default parts, top down
+     */
+    private static List<String> partTokens (String str)
+    {
+        final List<String> tokens = new ArrayList<>();
+        final List<String> exceptions = new ArrayList<>();
+
+        for (String token : str.split(";")) {
+            token = token.trim();
+
+            if (token.startsWith("@")) {
+                exceptions.add(token);
+            } else if (!token.isEmpty()) {
+                tokens.add(token);
+            }
+        }
+
+        for (String exception : exceptions) {
+            HintException.parse(exception, tokens);
+        }
+
+        return tokens;
+    }
+
+    //-----------------//
+    // getPrintedRanks //
+    //-----------------//
+    /**
+     * Report the staves printed in a system, as ranks in the complete system described by the
+     * parts hint: all of them, unless an exception ("@p2: Choir, Piano" for a sheet,
+     * "@p2s1: Piano" for one system of a sheet) lists the only parts printed there.
+     * The exception of a system prevails over the exception of its sheet.
+     *
+     * @param sheetNumber the sheet number in book, counted from 1
+     * @param systemId    the system id in sheet, counted from 1
+     * @return the ranks, top down, or null if no (valid) hint
+     */
+    public static List<Integer> getPrintedRanks (int sheetNumber,
+                                                 int systemId)
+    {
+        final Integer count = getHintedStaffCount();
+
+        if (count == null) {
+            return null;
+        }
+
+        final String str = constants.partsHint.getValue();
+        final List<String> parts = partTokens(str);
+        List<Integer> ranks = null;
+
+        for (String token : str.split(";")) {
+            token = token.trim();
+
+            if (token.startsWith("@")) {
+                final HintException exception = HintException.parse(token, parts);
+
+                if (exception.sheet == sheetNumber) {
+                    if (exception.system == systemId) {
+                        return exception.ranks;
+                    } else if (exception.system == 0) {
+                        ranks = exception.ranks;
+                    }
+                }
+            }
+        }
+
+        return (ranks != null) ? ranks : IntStream.range(0, count).boxed().toList();
     }
 
     //---------------------//
@@ -866,7 +947,7 @@ public class PartCollation
             final List<Boolean> flags = new ArrayList<>();
             boolean any = false;
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -913,7 +994,7 @@ public class PartCollation
             boolean any = false;
             int index = 0;
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -962,7 +1043,7 @@ public class PartCollation
             final List<Boolean> flags = new ArrayList<>();
             boolean any = false;
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -1005,7 +1086,7 @@ public class PartCollation
             final List<Boolean> flags = new ArrayList<>();
             boolean any = false;
 
-            for (String token : str.split(";")) {
+            for (String token : partTokens(str)) {
                 token = token.trim();
 
                 if (token.isEmpty()) {
@@ -1254,6 +1335,8 @@ public class PartCollation
                         + " fret N (1..11), written N semitones below concert pitch, ':downN' that"
                         + " the part is a guitar or bass tuned down N semitones (1..11), written N"
                         + " semitones above concert pitch."
+                        + " Exceptions, also separated by ';', list the only parts printed on a sheet"
+                        + " (\"@p2: Choir, Piano\") or in one system of a sheet (\"@p2s1: Piano\")."
                         + " Empty means no hint.");
     }
 
@@ -1385,6 +1468,80 @@ public class PartCollation
                     program,
                     oneLine,
                     capo);
+        }
+    }
+
+    //---------------//
+    // HintException //
+    //---------------//
+    /**
+     * One exception of the parts hint: "@pN: name, name..." for sheet N, "@pNsM: name, name..."
+     * for system M of sheet N, with the names (or abbreviations) of the only parts printed there.
+     */
+    private static class HintException
+    {
+        private static final Pattern PATTERN = Pattern.compile(
+                "@p(\\d+)(?:s(\\d+))?\\s*:(.*)",
+                Pattern.CASE_INSENSITIVE);
+
+        final int sheet;
+
+        /** System id in sheet, or 0 for the whole sheet. */
+        final int system;
+
+        /** Ranks, in the complete system, of the staves printed. */
+        final List<Integer> ranks;
+
+        HintException (int sheet,
+                       int system,
+                       List<Integer> ranks)
+        {
+            this.sheet = sheet;
+            this.system = system;
+            this.ranks = ranks;
+        }
+
+        static HintException parse (String token,
+                                    List<String> parts)
+        {
+            final Matcher matcher = PATTERN.matcher(token);
+
+            if (!matcher.matches()) {
+                throw new IllegalArgumentException("Invalid partsHint exception: " + token);
+            }
+
+            final List<Integer> ranks = new ArrayList<>();
+            int index = 0; // In default parts
+            int rank = 0; // Of the first staff of the part at index
+
+            // Parts are listed in the order of the default parts
+            for (String name : matcher.group(3).split(",")) {
+                boolean found = false;
+
+                while (!found && (index < parts.size())) {
+                    final HintEntry entry = HintEntry.parse(parts.get(index++));
+
+                    for (String alias : entry.names.split("\\|")) {
+                        found |= !alias.isBlank() && alias.trim().equalsIgnoreCase(name.trim());
+                    }
+
+                    for (int i = 0; i < entry.staffCount; i++, rank++) {
+                        if (found) {
+                            ranks.add(rank);
+                        }
+                    }
+                }
+
+                if (!found) {
+                    throw new IllegalArgumentException(
+                            "partsHint exception, no such part in this order: " + token);
+                }
+            }
+
+            return new HintException(
+                    Integer.parseInt(matcher.group(1)),
+                    (matcher.group(2) == null) ? 0 : Integer.parseInt(matcher.group(2)),
+                    ranks);
         }
     }
 
